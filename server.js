@@ -881,6 +881,7 @@ async function initDB() {
   // there instead of in the clothing sales and rankings.
   await moveAccessorySales();
   await moveOfficeCosmeticsToGoldust();
+  await addSundayShop();
 
 
   // Office's opening stock. Not a migration — it is data, and it runs after
@@ -3526,6 +3527,31 @@ async function seedImportedSales() {
 // Decided by the cosmetics stock list itself rather than a list kept here, so
 // an accessory added later is picked up on the next boot. Safe to run every
 // boot: once moved, there is nothing left to match.
+// One-time, at the owner's request: a shop called Sunday in the clothing
+// business. No key, so it is reached with the manager code until a key is
+// given in Settings. Marked in seed_marks so it runs on one boot only, which
+// means the shop can be renamed or deleted afterwards without coming back.
+async function addSundayShop() {
+  const { rowCount: due } = await pool.query(
+    `INSERT INTO seed_marks (key) VALUES ('shop-sunday') ON CONFLICT DO NOTHING`
+  );
+  if (!due) return;
+  try {
+    const { rows: [biz] } = await pool.query(
+      `SELECT id FROM businesses WHERE kind = 'clothing' ORDER BY id ASC LIMIT 1`);
+    if (!biz) { logger.warn('migration.sunday.no_business'); return; }
+    const { rowCount: has } = await pool.query(
+      `SELECT 1 FROM shops WHERE business_id = $1 AND LOWER(name) = 'sunday'`, [biz.id]);
+    if (has) return;
+    await pool.query(
+      `INSERT INTO shops (business_id, name, address, code) VALUES ($1,'Sunday','',NULL)`, [biz.id]);
+    logger.warn('migration.sunday.created', { businessId: biz.id });
+  } catch (err) {
+    await pool.query(`DELETE FROM seed_marks WHERE key = 'shop-sunday'`).catch(() => {});
+    logger.error('migration.sunday.error', { err: err.message });
+  }
+}
+
 // One-time, at the owner's request: every cosmetics piece held at Office goes
 // to Goldust. A straight move, written the way a completed transfer writes it
 // (out at Office, in at Goldust, both in the movement log) but without the
