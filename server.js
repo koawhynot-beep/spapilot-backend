@@ -882,6 +882,7 @@ async function initDB() {
   await moveAccessorySales();
   await moveOfficeCosmeticsToGoldust();
   await addSundayShop();
+  await keySundayShop();
 
 
   // Office's opening stock. Not a migration — it is data, and it runs after
@@ -3549,6 +3550,29 @@ async function addSundayShop() {
   } catch (err) {
     await pool.query(`DELETE FROM seed_marks WHERE key = 'shop-sunday'`).catch(() => {});
     logger.error('migration.sunday.error', { err: err.message });
+  }
+}
+
+// One-time, at the owner's request: Sunday gets the key SU, which is what
+// SHOP_CODE_SU on the server opens. The code itself lives only in that
+// environment variable, never here. Marked in seed_marks so it runs on one
+// boot only, which means the key can be changed in Settings afterwards.
+async function keySundayShop() {
+  const { rowCount: due } = await pool.query(
+    `INSERT INTO seed_marks (key) VALUES ('shop-sunday-key') ON CONFLICT DO NOTHING`
+  );
+  if (!due) return;
+  try {
+    const { rowCount } = await pool.query(
+      `UPDATE shops s SET code = 'SU'
+         FROM businesses b
+        WHERE b.id = s.business_id AND b.kind = 'clothing'
+          AND LOWER(s.name) = 'sunday' AND s.code IS NULL
+          AND NOT EXISTS (SELECT 1 FROM shops x WHERE x.business_id = s.business_id AND x.code = 'SU')`);
+    logger.warn('migration.sunday.keyed', { rows: rowCount });
+  } catch (err) {
+    await pool.query(`DELETE FROM seed_marks WHERE key = 'shop-sunday-key'`).catch(() => {});
+    logger.error('migration.sunday.key.error', { err: err.message });
   }
 }
 
